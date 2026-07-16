@@ -1,0 +1,63 @@
+# Nilai konfigurasi KHUSUS justicia-backend — repo ini TIDAK berisi template
+# Kubernetes apapun, hanya "apa yang mau di-deploy", bukan "bagaimana cara deploy-nya"
+# (itu tanggung jawab chart di repo justicia-helm-charts, path charts/web-app).
+#
+# Kenapa dipisah ke repo sendiri? Supaya siapa yang boleh mengubah IMAGE TAG / RESOURCE
+# LIMIT aplikasi produksi (values di sini) bisa berbeda dari siapa yang boleh mengubah
+# STRUKTUR chart-nya (template Deployment/Service) — pemisahan akses yang lazim di
+# GitOps multi-repo, dan juga membuat riwayat perubahan (git log) di masing-masing repo
+# jadi jauh lebih fokus & bermakna: log repo ini isinya history perubahan
+# konfigurasi/rilis backend saja, tidak tercampur history perubahan chart.
+
+image:
+  repository: ghcr.io/zerophiel/justicia-backend
+  tag: latest
+
+containerPort: 8080
+
+service:
+  port: 8080
+  # Annotation NEG dibutuhkan supaya GKE Ingress (ingress-gce, lihat repo justicia-k8s
+  # untuk latar belakangnya) bisa membuat Network Endpoint Group untuk Service ini.
+  annotations:
+    cloud.google.com/neg: '{"ingress": true}'
+
+configMap:
+  data:
+    # Origin frontend yang diizinkan CORS (lihat CorsConfig.java di repo
+    # justicia-backend) — domain publik asli, bukan lagi justicia.local.
+    FRONTEND_ORIGIN: "https://justicia.danuartawiratama.dev"
+
+resources:
+  # Angka kecil ini BUKAN rule of thumb produksi — cluster belajar ini cuma 1 node
+  # e2-small yang kapasitasnya sudah banyak terpakai ArgoCD + komponen bawaan GKE.
+  # Lihat riwayat commit di repo justicia-k8s (sebelum migrasi ke Helm ini) untuk
+  # cerita lengkap kenapa angka ini yang dipilih.
+  requests:
+    cpu: 50m
+    memory: 180Mi
+  limits:
+    cpu: 200m
+    memory: 320Mi
+
+probes:
+  liveness:
+    enabled: true
+    path: /actuator/health/liveness
+    initialDelaySeconds: 20
+    periodSeconds: 10
+    failureThreshold: 3
+  readiness:
+    enabled: true
+    path: /actuator/health/readiness
+    initialDelaySeconds: 15
+    periodSeconds: 5
+    failureThreshold: 3
+  startup:
+    # WAJIB enabled: true di sini — JVM yang di-throttle CPU 50m butuh waktu jauh lebih
+    # lama untuk boot dibanding initialDelaySeconds livenessProbe yang wajar. Tanpa ini,
+    # backend masuk CrashLoopBackOff (lihat riwayat debugging di percakapan sebelumnya).
+    enabled: true
+    path: /actuator/health/liveness
+    periodSeconds: 5
+    failureThreshold: 24
